@@ -23,10 +23,6 @@ jobs:
             arch: aarch64
             rust_target: aarch64-apple-darwin
             tauri_args: '--target aarch64-apple-darwin --bundles app,dmg'
-          - platform: macos-latest
-            arch: x86_64
-            rust_target: x86_64-apple-darwin
-            tauri_args: '--target x86_64-apple-darwin --bundles app,dmg'
           - platform: windows-latest
             arch: x64
             rust_target: x86_64-pc-windows-msvc
@@ -89,7 +85,7 @@ jobs:
           releaseBody: |
             ## CAPlayground Desktop Release
             Download the installer for your operating system below:
-            - **macOS (Apple Silicon / Intel)**: `.dmg` installer or `.app.zip` application bundle
+            - **macOS (Apple Silicon)**: `.dmg` installer or `.app.zip` application bundle
             - **Windows (x64)**: `.msi` installer or NSIS `-setup.exe` installer
           releaseDraft: true
           prerelease: false
@@ -115,7 +111,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           OUT_ZIP="apps/web/src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/CAPlayground_${{ matrix.arch }}_macos.app.zip"
-          gh release upload "${{ github.ref_name }}" "$OUT_ZIP" --clobber
+          gh release upload "${{ github.ref_name }}" "$OUT_ZIP" --clobber || {
+            UPLOAD_URL="https://uploads.github.com/repos/${{ github.repository }}/releases/${{ steps.tauri-build.outputs.releaseId }}/assets?name=$(basename "$OUT_ZIP")"
+            curl --fail-with-body -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Content-Type: application/zip" \
+              --data-binary @"$OUT_ZIP" \
+              "$UPLOAD_URL"
+          }
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
