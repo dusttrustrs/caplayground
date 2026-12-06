@@ -5,6 +5,7 @@ import "./globals.css"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Favicon } from "@/components/favicon"
 import UnofficialDomainBanner from "@/components/unofficial-domain-banner"
+import { DesktopExperience } from "@/components/desktop-experience"
 import { PostHogProvider } from "@/components/posthog-provider"
 
 const sourceSans = Source_Sans_3({
@@ -56,6 +57,7 @@ export default function RootLayout({
       <body className="font-sans antialiased min-h-screen bg-background text-foreground">
         <PostHogProvider>
           <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+            <DesktopExperience />
             <UnofficialDomainBanner />
             <Favicon />
             {children}

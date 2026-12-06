@@ -9,6 +9,7 @@ import { AtSign, Sun, Moon } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useState } from "react"
 import { AUTH_ENABLED, getSupabaseBrowserClient } from "@/lib/supabase"
+import { getAuthRedirectUrl } from "@/lib/tauri"
 
 export default function ForgotPasswordPage() {
   const { theme, setTheme } = useTheme()
@@ -23,9 +24,8 @@ export default function ForgotPasswordPage() {
     setError(null)
     setLoading(true)
     try {
-      const origin = window.location.origin
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${origin}/reset-password`,
+        redirectTo: getAuthRedirectUrl("/reset-password"),
       })
       if (error) throw error
       setMsg("If the email exists, a reset link has been sent.")

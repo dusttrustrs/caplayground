@@ -20,9 +20,15 @@ export default function ResetPasswordPage() {
 
   useEffect(() => {
     if (!AUTH_ENABLED) return
-    supabase.auth.getUser().then(({ data }) => {
-      setReady(!!data.user)
-    })
+    let mounted = true
+    ;(async () => {
+      await supabase.auth.getSession()
+      const { data } = await supabase.auth.getUser()
+      if (mounted) setReady(!!data.user)
+    })()
+    return () => {
+      mounted = false
+    }
   }, [supabase])
 
   async function handleUpdate() {

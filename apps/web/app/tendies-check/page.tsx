@@ -3,8 +3,6 @@ import { Footer } from "@/components/footer"
 import { Suspense } from "react"
 import TendiesChecker from "./TendiesChecker"
 
-export const runtime = "nodejs"
-
 export default function TendiesCheckPage() {
   return (
     <div className="min-h-screen flex flex-col">

@@ -1,3 +1,6 @@
+"use client"
+
+import { useEffect, useState } from "react"
 import { Navigation } from "@/components/navigation"
 import { Footer } from "@/components/footer"
 import { Button } from "@/components/ui/button"
@@ -7,10 +10,6 @@ import Link from "next/link"
 import { Send, Filter as NotificationIcon, Github, Star, Download } from "lucide-react"
 import Image from "next/image"
 import { BentoGridSection } from "@/components/home/bento-grid-section"
-
-
-
-export const runtime = 'nodejs'
 
 interface WallpaperItem {
   id: string | number
@@ -32,81 +31,96 @@ function isVideo(src: string) {
   return lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.includes("/video/")
 }
 
-export default async function HomePage() {
-  let stars: number | null = null
-  let commitCount: number | null = null
-  let mostDownloaded: { wallpaper: WallpaperItem; baseUrl: string; downloads: number } | null = null
-  try {
-    const res = await fetch(
-      "https://api.github.com/repos/CAPlayground/CAPlayground",
-      { next: { revalidate: 3600 }, headers: { Accept: "application/vnd.github+json" } }
-    )
-    if (res.ok) {
-      const data = await res.json()
-      stars = typeof data?.stargazers_count === "number" ? data.stargazers_count : null
-    }
+export default function HomePage() {
+  const [stars, setStars] = useState<number | null>(null)
+  const [commitCount, setCommitCount] = useState<number | null>(null)
+  const [mostDownloaded, setMostDownloaded] = useState<{
+    wallpaper: WallpaperItem
+    baseUrl: string
+    downloads: number
+  } | null>(null)
 
-    const commitsRes = await fetch(
-      "https://api.github.com/repos/CAPlayground/CAPlayground/commits?per_page=1",
-      { next: { revalidate: 3600 }, headers: { Accept: "application/vnd.github+json" } }
-    )
-    if (commitsRes.ok) {
-      const link = commitsRes.headers.get("link")
-      if (link) {
-        const match = link.match(/page=(\d+)>; rel="last"/)
-        if (match) {
-          commitCount = parseInt(match[1])
+  useEffect(() => {
+    let cancelled = false
+
+    async function loadHomeData() {
+      try {
+        const res = await fetch(
+          "https://api.github.com/repos/CAPlayground/CAPlayground",
+          { headers: { Accept: "application/vnd.github+json" } }
+        )
+        if (!cancelled && res.ok) {
+          const data = await res.json()
+          setStars(typeof data?.stargazers_count === "number" ? data.stargazers_count : null)
         }
-      }
-    }
-    try {
-      const wallpapersRes = await fetch(
-        "https://raw.githubusercontent.com/CAPlayground/wallpapers/refs/heads/main/wallpapers.json",
-        {
-          next: { revalidate: 1800 },
-          headers: { Accept: "application/json" },
-        }
-      )
 
-      if (wallpapersRes.ok) {
-        const data = (await wallpapersRes.json()) as WallpapersResponse
-
-        const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-        const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-
-        if (supabaseUrl && supabaseAnonKey && Array.isArray(data.wallpapers)) {
-          const statsRes = await fetch(
-            `${supabaseUrl}/rest/v1/wallpaper_stats?select=id,downloads&order=downloads.desc&limit=1`,
-            {
-              headers: {
-                apikey: supabaseAnonKey,
-                Authorization: `Bearer ${supabaseAnonKey}`,
-              },
-              cache: "no-store",
+        const commitsRes = await fetch(
+          "https://api.github.com/repos/CAPlayground/CAPlayground/commits?per_page=1",
+          { headers: { Accept: "application/vnd.github+json" } }
+        )
+        if (!cancelled && commitsRes.ok) {
+          const link = commitsRes.headers.get("link")
+          if (link) {
+            const match = link.match(/page=(\d+)>; rel="last"/)
+            if (match) {
+              setCommitCount(parseInt(match[1], 10))
             }
+          }
+        }
+
+        try {
+          const wallpapersRes = await fetch(
+            "https://raw.githubusercontent.com/CAPlayground/wallpapers/refs/heads/main/wallpapers.json",
+            { headers: { Accept: "application/json" } }
           )
 
-          if (statsRes.ok) {
-            const stats = (await statsRes.json()) as Array<{ id: string; downloads: number }>
-            if (Array.isArray(stats) && stats.length > 0) {
-              const top = stats[0]
-              const wallpaper = data.wallpapers.find((w) => String(w.id) === String(top.id))
-              if (wallpaper) {
-                mostDownloaded = {
-                  wallpaper,
-                  baseUrl: data.base_url,
-                  downloads: top.downloads || 0,
+          if (!cancelled && wallpapersRes.ok) {
+            const data = (await wallpapersRes.json()) as WallpapersResponse
+
+            const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+            const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+
+            if (supabaseUrl && supabaseAnonKey && Array.isArray(data.wallpapers)) {
+              const statsRes = await fetch(
+                `${supabaseUrl}/rest/v1/wallpaper_stats?select=id,downloads&order=downloads.desc&limit=1`,
+                {
+                  headers: {
+                    apikey: supabaseAnonKey,
+                    Authorization: `Bearer ${supabaseAnonKey}`,
+                  },
+                }
+              )
+
+              if (!cancelled && statsRes.ok) {
+                const stats = (await statsRes.json()) as Array<{ id: string; downloads: number }>
+                if (Array.isArray(stats) && stats.length > 0) {
+                  const top = stats[0]
+                  const wallpaper = data.wallpapers.find((w) => String(w.id) === String(top.id))
+                  if (wallpaper) {
+                    setMostDownloaded({
+                      wallpaper,
+                      baseUrl: data.base_url,
+                      downloads: top.downloads || 0,
+                    })
+                  }
                 }
               }
             }
           }
+        } catch {
+          // Ignore optional wallpaper stats failures on home page
         }
+      } catch {
+        if (!cancelled) setStars(null)
       }
-    } catch (e) {
     }
-  } catch (e) {
-    stars = null
-  }
+
+    loadHomeData()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   return (
     <div className="min-h-screen flex flex-col bg-background">
       <div
@@ -235,8 +249,6 @@ export default async function HomePage() {
             </div>
           </div>
         </section>
-
-
 
         {/* Existing Most Downloaded Section */}
         {mostDownloaded && (

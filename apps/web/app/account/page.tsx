@@ -6,7 +6,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { getSupabaseBrowserClient } from "@/lib/supabase"
+import { deleteCurrentUserAccount, getSupabaseBrowserClient } from "@/lib/supabase"
+import { clearLocalDriveSession } from "@/lib/api-client"
+import { getAuthRedirectUrl } from "@/lib/tauri"
 import { ArrowLeft, Link as LinkIcon, Unlink } from "lucide-react"
 import { Separator } from "@/components/ui/separator"
 
@@ -115,11 +117,10 @@ export default function AccountPage() {
     setError(null)
     setLinkingProvider(provider)
     try {
-      const origin = window.location.origin
       const { data, error } = await supabase.auth.linkIdentity({
         provider,
         options: {
-          redirectTo: `${origin}/account?linked=${provider}`
+          redirectTo: getAuthRedirectUrl(`/account?linked=${provider}`)
         }
       })
       if (error) throw error
@@ -191,7 +192,7 @@ export default function AccountPage() {
       const { error } = await supabase.auth.updateUser({ email: next })
       if (error) throw error
       setMessage("Verification email sent to update your email. You'll be signed out now; please sign back in after verifying.")
-      await fetch('/api/auth/signout', { method: 'POST' })
+      await clearLocalDriveSession()
       await supabase.auth.signOut()
       window.location.href = "/signin"
     } catch (e: any) {
@@ -203,8 +204,7 @@ export default function AccountPage() {
     setMessage(null)
     setError(null)
     try {
-      const origin = window.location.origin
-      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${origin}/reset-password` })
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: getAuthRedirectUrl("/reset-password") })
       if (error) throw error
       setMessage("Password reset email sent (if the email exists)")
     } catch (e: any) {
@@ -213,7 +213,7 @@ export default function AccountPage() {
   }
 
   async function signOut() {
-    await fetch('/api/auth/signout', { method: 'POST' })
+    await clearLocalDriveSession()
     await supabase.auth.signOut()
     window.location.href = "/"
   }
@@ -224,25 +224,12 @@ export default function AccountPage() {
     setMessage(null)
     setError(null)
     try {
-      const { data: sessionData } = await supabase.auth.getSession()
-      const token = sessionData.session?.access_token
-      if (!token) throw new Error("No session token. Please sign in again.")
-
-      const res = await fetch("/api/account/delete", {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${token}`,
-        },
-      })
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}))
-        throw new Error(body.error || `Delete failed with status ${res.status}`)
-      }
-      await fetch('/api/auth/signout', { method: 'POST' })
+      await deleteCurrentUserAccount(supabase)
+      await clearLocalDriveSession()
       await supabase.auth.signOut()
       window.location.href = "/"
     } catch (e: any) {
-      setError(e.message ?? "Failed to delete account (ensure server is configured with SUPABASE_SERVICE_ROLE_KEY)")
+      setError(e.message ?? "Failed to delete account")
     }
   }
 

@@ -8,6 +8,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Upload, FileText, CheckCircle2, XCircle, Info, Loader2, ChevronLeft, ChevronRight } from "lucide-react"
 import type { TendiesBundle } from "@/lib/ca/ca-file"
 import type { AnyLayer } from "@/lib/ca/types"
+import { saveBlobUrlFile } from "@/lib/native-fs"
 
 interface TendiesDocAnalysis {
   docType: "floating" | "background" | "wallpaper"
@@ -669,10 +670,20 @@ export default function TendiesChecker() {
                 {previewImages[previewIndex]?.filename}
               </div>
               <div className="flex gap-2">
-                <Button asChild size="sm">
-                  <a href={previewImages[previewIndex]?.url} download={previewImages[previewIndex]?.filename}>
-                    Download
-                  </a>
+                <Button
+                  size="sm"
+                  type="button"
+                  onClick={async () => {
+                    const current = previewImages[previewIndex];
+                    if (!current) return;
+                    await saveBlobUrlFile({
+                      url: current.url,
+                      defaultPath: current.filename || "asset.png",
+                      title: "Save Extracted Asset",
+                    });
+                  }}
+                >
+                  Download
                 </Button>
                 <Button variant="outline" size="sm" type="button" onClick={closePreview}>
                   Close

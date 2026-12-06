@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { TriangleAlert } from "lucide-react";
+import { isTauri, isTauriProtocol } from "@/lib/tauri";
 
 function isOfficialHost(hostname: string): boolean {
+  if (isTauri() || isTauriProtocol()) return true;
   if (hostname === "127.0.0.1" || hostname === "[::1]") return true;
   const baseDomains = [
     "localhost",

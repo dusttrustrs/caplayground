@@ -343,3 +343,71 @@ button {
 .ui-compact .divide-y>*+* {
   border-top-width: 1px !important;
 }
+
+/* Desktop native UX polish */
+html,
+body {
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input,
+textarea,
+select,
+[contenteditable="true"],
+[contenteditable=""],
+pre,
+code,
+.select-text {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.select-all {
+  -webkit-user-select: all;
+  user-select: all;
+}
+
+img:not([draggable="true"]),
+svg:not([draggable="true"]),
+a:not([draggable="true"]) {
+  -webkit-user-drag: none;
+}
+
+html.desktop-app * {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(156 163 175 / 0.45) transparent;
+}
+
+html.desktop-app.dark * {
+  scrollbar-color: rgb(75 85 99 / 0.55) transparent;
+}
+
+html.desktop-app ::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+html.desktop-app ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html.desktop-app ::-webkit-scrollbar-thumb {
+  background: rgb(156 163 175 / 0.45);
+  border-radius: 9999px;
+}
+
+html.desktop-app ::-webkit-scrollbar-thumb:hover {
+  background: rgb(156 163 175 / 0.75);
+}
+
+html.desktop-app.dark ::-webkit-scrollbar-thumb {
+  background: rgb(75 85 99 / 0.55);
+}
+
+html.desktop-app.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgb(75 85 99 / 0.85);
+}

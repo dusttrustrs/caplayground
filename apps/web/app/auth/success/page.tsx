@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { getSupabaseBrowserClient } from "@/lib/supabase"
+import { clearLocalDriveSession } from "@/lib/api-client"
 import { Loader2 } from "lucide-react"
 
 function isValidUsername(u: string) {
@@ -75,6 +76,7 @@ export default function AuthSuccessPage() {
   useEffect(() => {
     let mounted = true
     async function check() {
+      await supabase.auth.getSession()
       const { data } = await supabase.auth.getUser()
       if (!mounted) return
       const user = data.user
@@ -217,7 +219,7 @@ export default function AuthSuccessPage() {
                   variant="destructive"
                   onClick={async () => {
                     try {
-                      await fetch('/api/auth/signout', { method: 'POST' })
+                      await clearLocalDriveSession()
                       await supabase.auth.signOut()
                     } finally {
                       window.location.href = "/signin"

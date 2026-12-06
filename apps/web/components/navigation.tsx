@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Menu, X, Sun, Moon, ArrowRight, User, LogOut, LayoutDashboard } from "lucide-react"
 import { useTheme } from "next-themes"
 import { getSupabaseBrowserClient } from "@/lib/supabase"
+import { clearLocalDriveSession } from "@/lib/api-client"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -166,7 +167,7 @@ export function Navigation() {
                     <DropdownMenuItem
                       onClick={async () => {
                         const supabase = getSupabaseBrowserClient()
-                        await fetch('/api/auth/signout', { method: 'POST' })
+                        await clearLocalDriveSession()
                         await supabase.auth.signOut()
                         window.location.href = "/"
                       }}

@@ -15,6 +15,7 @@ import { BulkAnimationInput } from "./BulkAnimationInput";
 import { useEditor } from "../../editor-context";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Checkbox } from "@/components/ui/checkbox";
+import { saveTextFile } from "@/lib/native-fs";
 
 const supportedAnimations = [
   "position",
@@ -635,7 +636,7 @@ const AnimationItem = ({
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => {
+              onClick={async () => {
                 const textValues = values.map(val => {
                   if (typeof val === 'string') {
                     return val;
@@ -651,15 +652,12 @@ const AnimationItem = ({
                   return '';
                 }).join('\n');
 
-                const blob = new Blob([textValues], { type: 'text/plain' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `animation-values-${keyPath}.txt`;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                URL.revokeObjectURL(url);
+                await saveTextFile({
+                  defaultPath: `animation-values-${keyPath}.txt`,
+                  text: textValues,
+                  title: "Export Animation Values",
+                  filters: [{ name: "Text File", extensions: ["txt"] }],
+                });
               }}
               disabled={!enabled}
               className="gap-2"

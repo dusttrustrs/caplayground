@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { AUTH_ENABLED, getSupabaseBrowserClient } from "@/lib/supabase";
+import { getAuthRedirectUrl } from "@/lib/tauri";
 
 export default function AuthPage() {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
@@ -36,7 +37,8 @@ export default function AuthPage() {
 
   useEffect(() => {
     const hash = window.location.hash;
-    if (hash.includes("access_token") || hash.includes("code")) {
+    const search = window.location.search;
+    if (hash.includes("access_token") || hash.includes("code") || search.includes("code=")) {
       supabase.auth.getSession().then(() => {});
     }
   }, [supabase]);
@@ -158,10 +160,9 @@ export default function AuthPage() {
     setError(null);
     setLoading(true);
     try {
-      const origin = window.location.origin;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: `${origin}/auth/success` },
+        options: { redirectTo: getAuthRedirectUrl("/auth/success") },
       });
       if (error) throw error;
     } catch (e: any) {
@@ -174,10 +175,9 @@ export default function AuthPage() {
     setError(null);
     setLoading(true);
     try {
-      const origin = window.location.origin;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "github",
-        options: { redirectTo: `${origin}/auth/success` },
+        options: { redirectTo: getAuthRedirectUrl("/auth/success") },
       });
       if (error) throw error;
     } catch (e: any) {
@@ -190,10 +190,9 @@ export default function AuthPage() {
     setError(null);
     setLoading(true);
     try {
-      const origin = window.location.origin;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "discord",
-        options: { redirectTo: `${origin}/auth/success` },
+        options: { redirectTo: getAuthRedirectUrl("/auth/success") },
       });
       if (error) throw error;
     } catch (e: any) {

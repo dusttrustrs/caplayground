@@ -1,0 +1,129 @@
+name: Build & Release CAPlayground Desktop
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-tauri:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            arch: aarch64
+            rust_target: aarch64-apple-darwin
+            tauri_args: '--target aarch64-apple-darwin --bundles app,dmg'
+          - platform: macos-latest
+            arch: x86_64
+            rust_target: x86_64-apple-darwin
+            tauri_args: '--target x86_64-apple-darwin --bundles app,dmg'
+          - platform: windows-latest
+            arch: x64
+            rust_target: x86_64-pc-windows-msvc
+            tauri_args: '--target x86_64-pc-windows-msvc --bundles msi,nsis'
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 'latest'
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './apps/web/src-tauri -> target'
+
+      - name: Install frontend dependencies (Bun)
+        working-directory: apps/web
+        run: bun install --frozen-lockfile
+
+      - name: Build Tauri v2 app & create Draft Release
+        id: tauri-build
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_API_BASE_URL: ${{ secrets.NEXT_PUBLIC_API_BASE_URL }}
+          NEXT_PUBLIC_AUTH_REDIRECT_ORIGIN: ${{ secrets.NEXT_PUBLIC_AUTH_REDIRECT_ORIGIN }}
+          NEXT_PUBLIC_POSTHOG_KEY: ${{ secrets.NEXT_PUBLIC_POSTHOG_KEY }}
+          NEXT_PUBLIC_POSTHOG_HOST: ${{ secrets.NEXT_PUBLIC_POSTHOG_HOST }}
+          # Optional macOS code signing / notarization (uncomment once secrets are configured):
+          # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          # APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          # APPLE_ID: ${{ secrets.APPLE_ID }}
+          # APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          projectPath: apps/web
+          tauriScript: bun run tauri
+          args: ${{ matrix.tauri_args }}
+          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          releaseName: ${{ startsWith(github.ref, 'refs/tags/v') && format('CAPlayground {0}', github.ref_name) || '' }}
+          releaseBody: |
+            ## CAPlayground Desktop Release
+            Download the installer for your operating system below:
+            - **macOS (Apple Silicon / Intel)**: `.dmg` installer or `.app.zip` application bundle
+            - **Windows (x64)**: `.msi` installer or NSIS `-setup.exe` installer
+          releaseDraft: true
+          prerelease: false
+
+      - name: Archive macOS .app bundle
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          BUNDLE_DIR="apps/web/src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos"
+          APP_PATH="${BUNDLE_DIR}/CAPlayground.app"
+          OUT_ZIP="${BUNDLE_DIR}/CAPlayground_${{ matrix.arch }}_macos.app.zip"
+          if [ -d "$APP_PATH" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$OUT_ZIP"
+          else
+            echo "Expected .app bundle not found at $APP_PATH" >&2
+            exit 1
+          fi
+
+      - name: Upload macOS .app archive to Draft Release
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          OUT_ZIP="apps/web/src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/CAPlayground_${{ matrix.arch }}_macos.app.zip"
+          gh release upload "${{ github.ref_name }}" "$OUT_ZIP" --clobber
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: caplayground-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            apps/web/src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg
+            apps/web/src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/*.app.zip
+            apps/web/src-tauri/target/${{ matrix.rust_target }}/release/bundle/msi/*.msi
+            apps/web/src-tauri/target/${{ matrix.rust_target }}/release/bundle/nsis/*.exe
+          if-no-files-found: error

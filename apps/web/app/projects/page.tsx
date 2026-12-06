@@ -59,6 +59,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { getAnchor } from "@/components/editor/canvas-preview/utils/coordinates";
+import { DESKTOP_DRIVE_UNAVAILABLE_MSG, hasRemoteApi, remoteApiUrl } from "@/lib/api-client";
 
 interface Project { id: string; name: string; createdAt: string; width?: number; height?: number }
 
@@ -356,6 +357,11 @@ function ProjectsContent() {
   }, [searchParams]);
 
   const fetchCloudProjects = async () => {
+    if (!hasRemoteApi()) {
+      setCloudProjects([]);
+      setCloudFetched(true);
+      return;
+    }
     try {
       setLoadingCloud(true);
       const { getSupabaseBrowserClient } = await import("@/lib/supabase");
@@ -367,7 +373,8 @@ function ProjectsContent() {
         return;
       }
 
-      const response = await fetch('/api/drive/list', {
+      const response = await fetch(remoteApiUrl('/api/drive/list'), {
+        credentials: 'include',
         headers: {
           'Authorization': `Bearer ${session.access_token}`
         }
@@ -591,9 +598,14 @@ function ProjectsContent() {
   };
 
   const recordProjectCreated = () => {
-    try {
-      fetch("/api/analytics/project-created", { method: "POST", keepalive: true }).catch(() => {})
-    } catch {}
+    void (async () => {
+      try {
+        const { getSupabaseBrowserClient } = await import("@/lib/supabase");
+        const supabase = getSupabaseBrowserClient() as any;
+        if (supabase?._disabled) return;
+        await supabase.from("analytics_events").insert({ event_name: "project_created" });
+      } catch {}
+    })();
   };
 
   useEffect(() => {
@@ -906,15 +918,16 @@ function ProjectsContent() {
         setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
       }
       
-      if (deleteFromCloud && projectToDelete.driveFileId) {
+      if (deleteFromCloud && projectToDelete.driveFileId && hasRemoteApi()) {
         const { getSupabaseBrowserClient } = await import("@/lib/supabase");
         const supabase = getSupabaseBrowserClient();
         const { data: { session } } = await supabase.auth.getSession();
         
         if (session) {
           try {
-            const response = await fetch('/api/drive/delete', {
+            const response = await fetch(remoteApiUrl('/api/drive/delete'), {
               method: 'POST',
+              credentials: 'include',
               headers: {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${session.access_token}`
@@ -961,6 +974,11 @@ function ProjectsContent() {
 
   const syncProjects = async (projectIds: string[]) => {
     if (projectIds.length === 0) return;
+    if (!hasRemoteApi()) {
+      setSyncResultMessage(DESKTOP_DRIVE_UNAVAILABLE_MSG);
+      setSyncResultOpen(true);
+      return;
+    }
     
     try {
       setIsSyncing(true);
@@ -1031,8 +1049,9 @@ function ProjectsContent() {
 
       setSyncProgress({ current: projectIds.length, total: projectIds.length, projectName: 'Uploading...' });
 
-      const response = await fetch('/api/drive/upload', {
+      const response = await fetch(remoteApiUrl('/api/drive/upload'), {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${session.access_token}`
@@ -1115,6 +1134,11 @@ function ProjectsContent() {
 
   const openProject = async (project: any) => {
     if (project.isCloudOnly) {
+      if (!hasRemoteApi()) {
+        setSyncResultMessage(DESKTOP_DRIVE_UNAVAILABLE_MSG);
+        setSyncResultOpen(true);
+        return;
+      }
       try {
         const { getSupabaseBrowserClient } = await import("@/lib/supabase");
         const supabase = getSupabaseBrowserClient();
@@ -1129,8 +1153,9 @@ function ProjectsContent() {
         setIsSyncing(true);
         setSyncProgress({ current: 0, total: 1, projectName: 'Downloading...' });
         
-        const response = await fetch('/api/drive/download', {
+        const response = await fetch(remoteApiUrl('/api/drive/download'), {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${session.access_token}`
@@ -1186,14 +1211,14 @@ function ProjectsContent() {
         localStorage.setItem('caplayground-sync', JSON.stringify(syncData));
         
         setIsSyncing(false);
-        router.push(`/editor/${metadata.id}`);
+        router.push(`/editor?id=${encodeURIComponent(metadata.id)}`);
       } catch (error: any) {
         setIsSyncing(false);
         setSyncResultMessage(`Failed to download: ${error.message}`);
         setSyncResultOpen(true);
       }
     } else {
-      router.push(`/editor/${project.id}`);
+      router.push(`/editor?id=${encodeURIComponent(project.id)}`);
     }
   };
 
@@ -1324,7 +1349,7 @@ function ProjectsContent() {
     const idbList = await listProjects();
     setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
     recordProjectCreated();
-    router.push(`/editor/${id}`);
+    router.push(`/editor?id=${encodeURIComponent(id)}`);
   };
 
   const handleImportChange: React.ChangeEventHandler<HTMLInputElement> = async (e) => {
@@ -1467,7 +1492,7 @@ function ProjectsContent() {
       setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
       recordProjectCreated();
 
-      router.push(`/editor/${id}`);
+      router.push(`/editor?id=${encodeURIComponent(id)}`);
     } catch (err) {
       console.error('Import failed', err);
     } finally {
@@ -1578,7 +1603,7 @@ function ProjectsContent() {
       setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
       recordProjectCreated();
       
-      router.push(`/editor/${id}`);
+      router.push(`/editor?id=${encodeURIComponent(id)}`);
     } catch (err) {
       console.error('Tendies import failed', err);
       const errorMessage = err instanceof Error ? err.message : 'Unknown error';
@@ -1614,15 +1639,16 @@ function ProjectsContent() {
           await deleteProject(project.id);
         }
         
-        if (deleteFromCloud && project.driveFileId) {
+        if (deleteFromCloud && project.driveFileId && hasRemoteApi()) {
           const { getSupabaseBrowserClient } = await import("@/lib/supabase");
           const supabase = getSupabaseBrowserClient();
           const { data: { session } } = await supabase.auth.getSession();
           if (!session) continue;
           
           try {
-            const response = await fetch('/api/drive/delete', {
+            const response = await fetch(remoteApiUrl('/api/drive/delete'), {
               method: 'POST',
+              credentials: 'include',
               headers: {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${session.access_token}`

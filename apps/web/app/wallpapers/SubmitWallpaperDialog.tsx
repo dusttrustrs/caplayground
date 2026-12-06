@@ -26,6 +26,7 @@ import Link from "next/link"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Octokit } from "octokit"
 import { getSupabaseBrowserClient } from "@/lib/supabase"
+import { hasRemoteApi, remoteApiUrl } from "@/lib/api-client"
 
 interface SubmitWallpaperDialogProps {
   open: boolean
@@ -154,7 +155,11 @@ export function SubmitWallpaperDialog({ open, onOpenChange, username = "Anonymou
 
       setSubmissionStatus({ message: "Authenticating..." })
 
-      const tokenResponse = await fetch('/api/github/token')
+      if (!hasRemoteApi()) {
+        throw new Error("Submitting community wallpapers requires a configured remote API backend (NEXT_PUBLIC_API_BASE_URL) or the web version of CAPlayground.")
+      }
+
+      const tokenResponse = await fetch(remoteApiUrl('/api/github/token'))
       if (!tokenResponse.ok) {
         throw new Error("Failed to authenticate with GitHub service")
       }

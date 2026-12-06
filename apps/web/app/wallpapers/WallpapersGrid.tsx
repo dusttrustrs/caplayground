@@ -21,6 +21,9 @@ import { getSupabaseBrowserClient } from "@/lib/supabase"
 import type { AnyLayer, CAAsset, CAProjectBundle } from "@/lib/ca/types"
 import { ensureUniqueProjectName, createProject, listProjects, putBlobFile, putTextFile } from "@/lib/storage"
 import { useToast } from "@/hooks/use-toast"
+import { hasRemoteApi, remoteApiUrl } from "@/lib/api-client"
+import { isTauri, tauriCompatibleFetch } from "@/lib/tauri"
+import { saveBinaryFile } from "@/lib/native-fs"
 
 interface WallpaperItem {
   id: string | number
@@ -55,6 +58,7 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
   const [displayName, setDisplayName] = useState<string>("")
   const [isSignedIn, setIsSignedIn] = useState(false)
   const [importingWallpaper, setImportingWallpaper] = useState<string | null>(null)
+  const [downloadingWallpaper, setDownloadingWallpaper] = useState<string | null>(null)
   const [downloadStats, setDownloadStats] = useState<Record<string, number>>({})
   const [sortBy, setSortBy] = useState<'default' | 'newest' | 'downloads' | 'least-downloads'>('downloads')
   const [isIOS, setIsIOS] = useState(false)
@@ -62,8 +66,9 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
   const [copiedWallpaperId, setCopiedWallpaperId] = useState<string | number | null>(null)
 
   const trackDownload = useCallback((wallpaperId: string, wallpaperName: string) => {
+    if (!hasRemoteApi()) return
     console.log('Tracking download for wallpaper:', wallpaperId, wallpaperName)
-    fetch('/api/wallpapers/download', {
+    fetch(remoteApiUrl('/api/wallpapers/download'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ wallpaperId, name: wallpaperName }),
@@ -80,6 +85,48 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
       })
       .catch(err => console.error('Failed to track download:', err))
   }, [])
+
+  const handleDownloadTendies = useCallback(async (item: WallpaperItem) => {
+    trackDownload(String(item.id), item.name)
+    const fileUrl = `${data.base_url}${item.file}`
+
+    if (!isTauri()) {
+      window.open(fileUrl, '_blank')
+      return
+    }
+
+    try {
+      setDownloadingWallpaper(String(item.id))
+      const response = await tauriCompatibleFetch(fileUrl)
+      if (!response.ok) {
+        throw new Error(`Failed to download wallpaper (${response.status})`)
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      const safeName = item.name.replace(/[^a-z0-9\-_]+/gi, "-").replace(/^-+|-+$/g, "") || "wallpaper"
+      const result = await saveBinaryFile({
+        defaultPath: `${safeName}.tendies`,
+        data: bytes,
+        title: "Save Tendies Wallpaper",
+        filters: [{ name: "Tendies Wallpaper Package", extensions: ["tendies"] }],
+        mimeType: "application/zip",
+      })
+      if (result.saved) {
+        toast({
+          title: "Download saved",
+          description: result.path ? `Saved to "${result.path}".` : `${safeName}.tendies saved.`,
+        })
+      }
+    } catch (err) {
+      console.error('Failed to download wallpaper:', err)
+      toast({
+        title: "Download failed",
+        description: err instanceof Error ? err.message : "Failed to save wallpaper file.",
+        variant: "destructive",
+      })
+    } finally {
+      setDownloadingWallpaper(null)
+    }
+  }, [data.base_url, toast, trackDownload])
 
   const handleOpenInEditor = useCallback(async (item: WallpaperItem) => {
     try {
@@ -197,7 +244,7 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
           await putTextFile(id, `${folder}/Background.ca/assetManifest.caml`, assetManifest)
         }
       }
-      router.push(`/editor/${id}`)
+      router.push(`/editor?id=${encodeURIComponent(id)}`)
     } catch (err) {
       console.error('Failed to open wallpaper in editor', err)
       alert(`Failed to open wallpaper in editor: ${err instanceof Error ? err.message : 'Unknown error'}`)
@@ -249,24 +296,35 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
   }, [searchParams, data.wallpapers, handleOpenInEditor, router])
 
   useEffect(() => {
+    if ((supabase as any)?._disabled) return
+    let cancelled = false
     console.log('Fetching download stats...')
-    fetch('/api/wallpapers/stats')
-      .then(res => res.json())
-      .then((stats: Array<{ id: string; downloads: number }> | { error: string }) => {
-        console.log('Download stats received:', stats)
+    void (async () => {
+      try {
+        const { data: stats, error } = await supabase
+          .from('wallpaper_stats')
+          .select('id, downloads')
+        if (cancelled) return
+        if (error) {
+          console.warn('Stats query returned error:', error)
+          return
+        }
         if (Array.isArray(stats)) {
           const statsMap = stats.reduce((acc, stat) => {
-            acc[stat.id] = stat.downloads
+            acc[String(stat.id)] = stat.downloads
             return acc
           }, {} as Record<string, number>)
           console.log('Stats map:', statsMap)
           setDownloadStats(statsMap)
-        } else {
-          console.warn('Stats API returned error:', stats)
         }
-      })
-      .catch(err => console.error('Failed to fetch download stats:', err))
-  }, [])
+      } catch (err) {
+        console.error('Failed to fetch download stats:', err)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [supabase])
 
   useEffect(() => {
     let mounted = true
@@ -414,14 +472,14 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
                 <div className="flex flex-col gap-2">
                   <Button
                     className="w-full"
+                    disabled={downloadingWallpaper === String(item.id)}
                     onClick={(e) => {
                       e.stopPropagation()
-                      trackDownload(String(item.id), item.name)
-                      window.open(fileUrl, '_blank')
+                      void handleDownloadTendies(item)
                     }}
                   >
                     <Download className="h-4 w-4 mr-2" />
-                    Download .tendies
+                    {downloadingWallpaper === String(item.id) ? 'Downloading...' : 'Download .tendies'}
                   </Button>
                   {isIOS && (
                     <Button
@@ -541,13 +599,13 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
                   <div className="flex flex-col gap-3">
                     <Button
                       className="w-full"
+                      disabled={downloadingWallpaper === String(expandedWallpaper.id)}
                       onClick={() => {
-                        trackDownload(String(expandedWallpaper.id), expandedWallpaper.name)
-                        window.open(fileUrl, '_blank')
+                        void handleDownloadTendies(expandedWallpaper)
                       }}
                     >
                       <Download className="h-4 w-4 mr-2" />
-                      Download .tendies
+                      {downloadingWallpaper === String(expandedWallpaper.id) ? 'Downloading...' : 'Download .tendies'}
                     </Button>
                     {isIOS && (
                       <Button

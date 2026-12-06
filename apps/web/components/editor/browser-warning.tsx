@@ -4,12 +4,17 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { isUsingOPFS } from "@/lib/storage";
+import { isTauri } from "@/lib/tauri";
 
 export function BrowserWarning() {
   const [showWarning, setShowWarning] = useState(false);
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
+    if (isTauri()) {
+      return;
+    }
+
     const wasDismissed = sessionStorage.getItem("browser-warning-dismissed");
     if (wasDismissed) {
       setDismissed(true);

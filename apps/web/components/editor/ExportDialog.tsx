@@ -15,6 +15,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { SubmitWallpaperDialog } from "@/app/wallpapers/SubmitWallpaperDialog";
+import { saveBinaryFile } from "@/lib/native-fs";
 
 type ExportLicense = "none" | "cc-by-4.0" | "cc-by-sa-4.0" | "cc-by-nc-4.0";
 
@@ -184,16 +185,23 @@ export function ExportDialog() {
         outputZip.file("LICENSE.txt", licenseText);
       }
 
-      const finalZipBlob = await outputZip.generateAsync({ type: "blob" });
+      const finalZipBytes = await outputZip.generateAsync({ type: "uint8array" });
 
-      const url = URL.createObjectURL(finalZipBlob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${nameSafe}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const result = await saveBinaryFile({
+        defaultPath: `${nameSafe}.zip`,
+        data: finalZipBytes,
+        title: "Export CA Project",
+        filters: [{ name: "Core Animation Package Archive", extensions: ["zip", "ca"] }],
+        mimeType: "application/zip",
+      });
+      if (result.cancelled) return false;
+
+      toast({
+        title: "Export successful",
+        description: result.path
+          ? `Saved CA project to "${result.path}".`
+          : `CA project "${nameSafe}.zip" has been exported.`,
+      });
       return true;
     } catch (e) {
       console.error("Export failed", e);
@@ -224,8 +232,8 @@ export function ExportDialog() {
       const isGyro = doc.meta.gyroEnabled ?? false;
 
       const templateEndpoint = isGyro
-        ? "/api/templates/gyro-tendies"
-        : "/api/templates/tendies";
+        ? "/templates/gyro-tendies.zip"
+        : "/templates/tendies.zip";
       const templateResponse = await fetch(templateEndpoint, {
         method: "GET",
         headers: {
@@ -326,20 +334,22 @@ export function ExportDialog() {
         outputZip.file("descriptors/LICENSE.txt", licenseText);
       }
 
-      const finalZipBlob = await outputZip.generateAsync({ type: "blob" });
+      const finalZipBytes = await outputZip.generateAsync({ type: "uint8array" });
 
-      const url = URL.createObjectURL(finalZipBlob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${nameSafe}.tendies`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const result = await saveBinaryFile({
+        defaultPath: `${nameSafe}.tendies`,
+        data: finalZipBytes,
+        title: "Export Tendies Wallpaper",
+        filters: [{ name: "Tendies Wallpaper Package", extensions: ["tendies"] }],
+        mimeType: "application/zip",
+      });
+      if (result.cancelled) return false;
 
       toast({
         title: "Export successful",
-        description: `Tendies file "${nameSafe}.tendies" has been downloaded.`,
+        description: result.path
+          ? `Saved tendies wallpaper to "${result.path}".`
+          : `Tendies file "${nameSafe}.tendies" has been exported.`,
       });
       return true;
     } catch (e) {

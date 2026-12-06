@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { ArrowLeft, Cloud, Plus } from "lucide-react"
 import { getSupabaseBrowserClient } from "@/lib/supabase"
 import { SubmitWallpaperDialog } from "@/app/wallpapers/SubmitWallpaperDialog"
+import { clearLocalDriveSession, DESKTOP_DRIVE_UNAVAILABLE_MSG, hasRemoteApi, remoteApiUrl } from "@/lib/api-client"
 
 const GoogleDriveIcon = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 87.3 78" xmlns="http://www.w3.org/2000/svg">
@@ -145,12 +146,16 @@ function DashboardContent() {
           setHasGoogleLinked(hasGoogle)
         }
 
-        try {
-          const driveRes = await fetch('/api/drive/auth')
-          const driveData = await driveRes.json()
-          if (mounted) setDriveConnected(driveData.connected === true)
-        } catch (e) {
-          console.error('Failed to check Drive connection:', e)
+        if (hasRemoteApi()) {
+          try {
+            const driveRes = await fetch(remoteApiUrl('/api/drive/auth'), { credentials: 'include' })
+            const driveData = await driveRes.json()
+            if (mounted) setDriveConnected(driveData.connected === true)
+          } catch (e) {
+            console.error('Failed to check Drive connection:', e)
+          }
+        } else if (mounted) {
+          setDriveConnected(false)
         }
       } catch (e) {
         console.error('Failed to check Google identity:', e)
@@ -163,7 +168,7 @@ function DashboardContent() {
   }, [router, supabase])
 
   useEffect(() => {
-    if (awaitingSubmissions.length === 0) return
+    if (awaitingSubmissions.length === 0 || !hasRemoteApi()) return
 
     const syncStatuses = async () => {
       setIsSyncing(true)
@@ -171,7 +176,7 @@ function DashboardContent() {
       const updates = await Promise.all(
         awaitingSubmissions.map(async (sub) => {
           try {
-            const res = await fetch('/api/wallpapers/sync', {
+            const res = await fetch(remoteApiUrl('/api/wallpapers/sync'), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ submission_id: sub.id })
@@ -228,7 +233,7 @@ function DashboardContent() {
   async function handleSignOut() {
     setLoading(true)
     try {
-      await fetch('/api/auth/signout', { method: 'POST' })
+      await clearLocalDriveSession()
       await supabase.auth.signOut()
       router.replace("/")
     } finally {
@@ -239,11 +244,15 @@ function DashboardContent() {
   async function handleDeleteAllCloudProjects() {
     setDeleting(true)
     try {
+      if (!hasRemoteApi()) {
+        throw new Error(DESKTOP_DRIVE_UNAVAILABLE_MSG)
+      }
       const { data: { session } } = await supabase.auth.getSession()
       if (!session) return
 
-      const response = await fetch('/api/drive/delete-folder', {
+      const response = await fetch(remoteApiUrl('/api/drive/delete-folder'), {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${session.access_token}`
@@ -481,7 +490,7 @@ function DashboardContent() {
                       size="sm"
                       onClick={async () => {
                         try {
-                          await fetch('/api/auth/signout', { method: 'POST' });
+                          await clearLocalDriveSession();
                           setDriveConnected(false);
                           setMessageDialogTitle('Success');
                           setMessageDialogContent('Signed out from Google Drive successfully.');
@@ -501,8 +510,15 @@ function DashboardContent() {
               ) : (
                 <div className="space-y-3">
                   <Button onClick={async () => {
+                    if (!hasRemoteApi()) {
+                      setMessageDialogTitle('Unavailable on Desktop');
+                      setMessageDialogContent(DESKTOP_DRIVE_UNAVAILABLE_MSG);
+                      setMessageDialogVariant('error');
+                      setMessageDialogOpen(true);
+                      return;
+                    }
                     try {
-                      const response = await fetch('/api/drive/auth');
+                      const response = await fetch(remoteApiUrl('/api/drive/auth'), { credentials: 'include' });
                       const data = await response.json();
                       if (data.authUrl) {
                         window.location.href = data.authUrl;
