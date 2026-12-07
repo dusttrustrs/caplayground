@@ -1,8 +1,8 @@
-import { CAEmitterCell } from '@/components/editor/emitter/emitter';
+import { CAEmitterCell } from '@/components/viewer/emitter/emitter';
 import { AnyLayer, TextLayer, VideoLayer, CAStateOverrides, CAStateTransitions, GyroParallaxDictionary, KeyPath, Animations, EmitterLayer, LayerBase, ReplicatorLayer, LiquidGlassLayer, TimingFunction, CalculationMode, ColorsKeyframeValue } from './types';
 import { blendModes } from '../blending';
 import { Filter, SupportedFilterTypes } from '../filters';
-import { CAML_NS } from './serialize/serializeCAML';
+export const CAML_NS = 'http://www.apple.com/CoreAnimation/1.0';
 import { radToDeg } from '../utils';
 
 function attr(node: Element, name: string): string | undefined {

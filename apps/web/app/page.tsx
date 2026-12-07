@@ -1,334 +1,419 @@
-"use client"
+"use client";
 
-import { useEffect, useState } from "react"
-import { Navigation } from "@/components/navigation"
-import { Footer } from "@/components/footer"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { AspectRatio } from "@/components/ui/aspect-ratio"
-import Link from "next/link"
-import { Send, Filter as NotificationIcon, Github, Star, Download } from "lucide-react"
-import Image from "next/image"
-import { BentoGridSection } from "@/components/home/bento-grid-section"
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  FileArchive,
+  FolderOpen,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  Rotate3D,
+} from "lucide-react";
+import { TimelineProvider, useTimeline } from "@/context/TimelineContext";
+import { TendiesStage } from "@/components/viewer/TendiesStage";
+import {
+  isTauri,
+  openTendiesFileDialog,
+  readTendiesFromPath,
+} from "@/lib/tauri";
+import {
+  parseTendiesFile,
+  type ParsedTendiesScene,
+} from "@/lib/viewer/tendies-parser";
 
-interface WallpaperItem {
-  id: string | number
-  name: string
-  creator: string
-  description: string
-  file: string
-  preview: string
-  from: string
+function extractFileName(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  return normalized.split("/").pop() || filePath;
 }
 
-interface WallpapersResponse {
-  base_url: string
-  wallpapers: WallpaperItem[]
-}
+function ViewerWorkspace() {
+  const { isPlaying, play, pause, resetAndPlay } = useTimeline();
+  const [scene, setScene] = useState<ParsedTendiesScene | null>(null);
+  const [activeState, setActiveState] = useState<string>("Base State");
+  const [fitMode, setFitMode] = useState<"contain" | "cover">("contain");
+  const [isDragging, setIsDragging] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [useGyroControls, setUseGyroControls] = useState(false);
+  const [gyro, setGyro] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [hudVisible, setHudVisible] = useState(true);
 
-function isVideo(src: string) {
-  const lower = src.toLowerCase()
-  return lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.includes("/video/")
-}
-
-export default function HomePage() {
-  const [stars, setStars] = useState<number | null>(null)
-  const [commitCount, setCommitCount] = useState<number | null>(null)
-  const [mostDownloaded, setMostDownloaded] = useState<{
-    wallpaper: WallpaperItem
-    baseUrl: string
-    downloads: number
-  } | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hudHoverRef = useRef(false);
+  const sceneRef = useRef<ParsedTendiesScene | null>(null);
 
   useEffect(() => {
-    let cancelled = false
+    sceneRef.current = scene;
+  }, [scene]);
 
-    async function loadHomeData() {
+  useEffect(() => {
+    return () => {
+      sceneRef.current?.dispose();
+    };
+  }, []);
+
+  const scheduleHudHide = useCallback(() => {
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    setHudVisible(true);
+    hideTimerRef.current = setTimeout(() => {
+      if (!hudHoverRef.current) {
+        setHudVisible(false);
+      }
+    }, 2500);
+  }, []);
+
+  useEffect(() => {
+    if (!scene) {
+      setHudVisible(true);
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+      return;
+    }
+    scheduleHudHide();
+    return () => {
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    };
+  }, [scene, scheduleHudHide]);
+
+  const loadBytes = useCallback(
+    async (data: ArrayBuffer | Uint8Array | Blob, fileName: string) => {
+      setIsLoading(true);
+      setError(null);
       try {
-        const res = await fetch(
-          "https://api.github.com/repos/CAPlayground/CAPlayground",
-          { headers: { Accept: "application/vnd.github+json" } }
-        )
-        if (!cancelled && res.ok) {
-          const data = await res.json()
-          setStars(typeof data?.stargazers_count === "number" ? data.stargazers_count : null)
-        }
+        const nextScene = await parseTendiesFile(data, fileName);
+        setScene((prev) => {
+          prev?.dispose();
+          return nextScene;
+        });
+        setActiveState("Base State");
+        setUseGyroControls(nextScene.isGyro);
+        setGyro({ x: 0, y: 0 });
+        resetAndPlay();
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "无法解析该 .tendies 文件";
+        setError(message);
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [resetAndPlay]
+  );
 
-        const commitsRes = await fetch(
-          "https://api.github.com/repos/CAPlayground/CAPlayground/commits?per_page=1",
-          { headers: { Accept: "application/vnd.github+json" } }
-        )
-        if (!cancelled && commitsRes.ok) {
-          const link = commitsRes.headers.get("link")
-          if (link) {
-            const match = link.match(/page=(\d+)>; rel="last"/)
-            if (match) {
-              setCommitCount(parseInt(match[1], 10))
-            }
+  const loadFromPath = useCallback(
+    async (filePath: string) => {
+      try {
+        setIsLoading(true);
+        setError(null);
+        const bytes = await readTendiesFromPath(filePath);
+        await loadBytes(bytes, extractFileName(filePath));
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : String(err || "读取文件失败");
+        setError(message);
+        setIsLoading(false);
+      }
+    },
+    [loadBytes]
+  );
+
+  // Tauri v2 native OS File Drop listener
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+
+    (async () => {
+      const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+      const stop = await getCurrentWebview().onDragDropEvent((event) => {
+        if (!active) return;
+        const payload = event.payload;
+        if (payload.type === "enter" || payload.type === "over") {
+          setIsDragging(true);
+        } else if (payload.type === "leave") {
+          setIsDragging(false);
+        } else if (payload.type === "drop") {
+          setIsDragging(false);
+          const droppedPath =
+            payload.paths.find((p) => /\.(tendies|zip|ca)$/i.test(p)) ??
+            payload.paths[0];
+          if (droppedPath) {
+            void loadFromPath(droppedPath);
           }
         }
+      });
+      if (!active) {
+        stop();
+      } else {
+        unlisten = stop;
+      }
+    })();
 
-        try {
-          const wallpapersRes = await fetch(
-            "https://raw.githubusercontent.com/CAPlayground/wallpapers/refs/heads/main/wallpapers.json",
-            { headers: { Accept: "application/json" } }
-          )
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [loadFromPath]);
 
-          if (!cancelled && wallpapersRes.ok) {
-            const data = (await wallpapersRes.json()) as WallpapersResponse
+  const handleOpenClick = async () => {
+    if (isTauri()) {
+      const selected = await openTendiesFileDialog();
+      if (selected) {
+        await loadFromPath(selected);
+      }
+    } else {
+      fileInputRef.current?.click();
+    }
+  };
 
-            const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-            const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  const handleFileInputChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    await loadBytes(file, file.name);
+  };
 
-            if (supabaseUrl && supabaseAnonKey && Array.isArray(data.wallpapers)) {
-              const statsRes = await fetch(
-                `${supabaseUrl}/rest/v1/wallpaper_stats?select=id,downloads&order=downloads.desc&limit=1`,
-                {
-                  headers: {
-                    apikey: supabaseAnonKey,
-                    Authorization: `Bearer ${supabaseAnonKey}`,
-                  },
-                }
-              )
+  const handleWebDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (isTauri()) return;
+    e.preventDefault();
+    setIsDragging(true);
+  };
 
-              if (!cancelled && statsRes.ok) {
-                const stats = (await statsRes.json()) as Array<{ id: string; downloads: number }>
-                if (Array.isArray(stats) && stats.length > 0) {
-                  const top = stats[0]
-                  const wallpaper = data.wallpapers.find((w) => String(w.id) === String(top.id))
-                  if (wallpaper) {
-                    setMostDownloaded({
-                      wallpaper,
-                      baseUrl: data.base_url,
-                      downloads: top.downloads || 0,
-                    })
-                  }
-                }
-              }
-            }
-          }
-        } catch {
-          // Ignore optional wallpaper stats failures on home page
-        }
-      } catch {
-        if (!cancelled) setStars(null)
+  const handleWebDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (isTauri()) return;
+    e.preventDefault();
+    setIsDragging(false);
+  };
+
+  const handleWebDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    if (isTauri()) return;
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      await loadBytes(file, file.name);
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (scene) {
+      scheduleHudHide();
+    }
+    if (scene && useGyroControls) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        const ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+        setGyro({
+          x: Math.max(-1, Math.min(1, nx)),
+          y: Math.max(-1, Math.min(1, ny)),
+        });
       }
     }
+  };
 
-    loadHomeData()
-    return () => {
-      cancelled = true
+  const handlePointerLeave = () => {
+    if (useGyroControls) {
+      setGyro({ x: 0, y: 0 });
     }
-  }, [])
+  };
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <div
-        className="fixed left-0 right-0 z-50 transition-all duration-300"
-        style={{ top: `calc(1rem + var(--unofficial-banner-height, 0px))` }}
-      >
-        <Navigation />
-      </div>
+    <main
+      className="relative w-screen h-screen overflow-hidden bg-black text-white select-none"
+      onDragOver={handleWebDragOver}
+      onDragLeave={handleWebDragLeave}
+      onDrop={handleWebDrop}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".tendies,.zip,.ca"
+        className="hidden"
+        onChange={handleFileInputChange}
+      />
 
-      <main className="flex-grow">
-        {/* Hero Section */}
-        <section className="relative h-screen w-full overflow-hidden flex items-center justify-center">
-          {/* Background Images - Centered */}
-          <div className="absolute inset-0 flex items-center justify-center p-4 md:p-10 pointer-events-none select-none opacity-50 md:opacity-100 -translate-y-48 md:-translate-y-32 lg:-translate-y-16 xl:-translate-y-4">
-            <div className="relative w-full max-w-6xl aspect-[16/10]">
-              <Image
-                src="/app-light.png"
-                alt="App Light"
-                fill
-                className="object-contain dark:hidden"
-                priority
-              />
-              <Image
-                src="/app-dark.png"
-                alt="App Dark"
-                fill
-                className="object-contain hidden dark:block"
-                priority
-              />
+      {scene ? (
+        <div className="absolute inset-0">
+          <TendiesStage
+            scene={scene}
+            activeState={activeState}
+            fitMode={fitMode}
+            gyroX={gyro.x}
+            gyroY={gyro.y}
+            useGyroControls={useGyroControls}
+          />
+        </div>
+      ) : (
+        <div className="absolute inset-0 flex items-center justify-center p-6">
+          <div
+            className={`w-full max-w-sm rounded-2xl border-2 border-dashed p-8 text-center transition-colors ${
+              isDragging
+                ? "border-emerald-400 bg-emerald-500/10"
+                : "border-white/20 bg-white/[0.03]"
+            }`}
+          >
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-white/10">
+              <FileArchive className="h-6 w-6 text-white/80" />
             </div>
+            <h1 className="text-base font-medium tracking-tight text-white">
+              TendiesViewer
+            </h1>
+            <p className="mt-2 text-xs text-white/60 leading-relaxed">
+              将 <code className="text-white/85">.tendies</code> 动态壁纸文件拖入窗口即可全屏预览
+            </p>
+            <button
+              type="button"
+              onClick={handleOpenClick}
+              disabled={isLoading}
+              className="mt-5 inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-medium text-black transition hover:bg-white/90 disabled:opacity-50"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              {isLoading ? "正在解析..." : "打开 .tendies 文件"}
+            </button>
+            {error && (
+              <p className="mt-4 rounded-lg bg-red-500/15 px-3 py-2 text-xs text-red-300 break-words">
+                {error}
+              </p>
+            )}
           </div>
+        </div>
+      )}
 
-          {/* Overlay Content */}
-          <div className="absolute inset-0 z-10 flex flex-col justify-end pb-10 md:pb-16 pointer-events-none">
-            <div className="w-full max-w-[1400px] mx-auto px-4 md:px-6 h-full flex flex-col justify-end">
-              <div className="flex flex-col md:flex-row items-end justify-between gap-8 pointer-events-auto">
-                {/* Bottom Left */}
-                <div className="w-full md:max-w-4xl space-y-6 text-left">
-                  {/* Notification */}
-                  <Link href="/projects" className="inline-block">
-                    <div className="inline-flex items-center px-4 py-1.5 rounded-full bg-accent/10 backdrop-blur-md border border-accent/20 text-accent text-sm font-medium hover:bg-accent/20 transition-colors shadow-sm">
-                      <NotificationIcon className="h-4 w-4 mr-2" />
-                      <span>Blending Modes and Filters are out!</span>
-                    </div>
-                  </Link>
-
-                  <h1 className="font-heading text-5xl sm:text-6xl md:text-7xl font-bold leading-tight tracking-tight drop-shadow-2xl">
-                    The Open Source <br />
-                    <span className="text-accent">CA Wallpaper Editor.</span>
-                  </h1>
-
-                  <p className="text-xl md:text-2xl text-muted-foreground max-w-xl font-medium drop-shadow-md">
-                    Create beautiful animated wallpapers for iOS and iPadOS on any desktop computer with CAPlayground.
-                  </p>
-
-                  <div className="pt-2">
-                    <Link href="/projects" className="block w-full md:w-auto">
-                      <Button size="lg" className="w-full md:w-auto h-14 px-8 text-lg min-w-[200px] bg-accent hover:bg-accent/90 text-white font-semibold shadow-lg shadow-accent/20">
-                        Get Started <Send className="ml-2 h-5 w-5" />
-                      </Button>
-                    </Link>
-                  </div>
-                </div>
-
-                {/* Bottom Right */}
-                <div className="w-full md:w-auto flex md:justify-end">
-                  <Link href="https://github.com/CAPlayground/CAPlayground" target="_blank" rel="noopener noreferrer" className="block w-full md:w-auto">
-                    <Button size="lg" variant="outline" className="w-full md:w-auto h-14 md:h-12 px-8 text-base min-w-[200px] backdrop-blur-md bg-background/50 hover:bg-background/80 border-zinc-200 dark:border-zinc-700 shadow-lg">
-                      <Github className="mr-2 h-5 w-5" />
-                      <span>View GitHub{stars !== null ? ` ${new Intl.NumberFormat().format(stars)}` : ""}</span>
-                      {stars !== null && <Star className="ml-1 h-4 w-4 fill-current opacity-50" />}
-                    </Button>
-                  </Link>
-                </div>
-              </div>
-            </div>
+      {/* Drag-over highlight when replacing an already playing wallpaper */}
+      {scene && isDragging && (
+        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+          <div className="rounded-2xl border-2 border-dashed border-emerald-400 bg-black/70 px-6 py-4 text-sm font-medium text-emerald-200">
+            松开以切换预览新的 .tendies 壁纸
           </div>
-        </section>
+        </div>
+      )}
 
-        {/* Bento Grid Section */}
-        <section className="bg-background relative">
-          <BentoGridSection />
-        </section>
-        {/* Growing Section */}
-        <section className="py-24 md:py-32 bg-background overflow-hidden">
-          <div className="container mx-auto px-4 md:px-6">
-            <div className="text-center mb-20">
-              <h2 className="font-heading text-4xl md:text-5xl lg:text-6xl font-bold tracking-tight">
-                CAPlayground is growing!
-              </h2>
-            </div>
+      {/* Floating inline error toast when scene is already playing */}
+      {scene && error && (
+        <div className="absolute top-4 left-1/2 z-50 -translate-x-1/2 max-w-[90vw] rounded-lg border border-red-400/30 bg-red-950/90 px-3 py-1.5 text-xs text-red-200 shadow-lg">
+          {error}
+        </div>
+      )}
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-16 md:gap-8 max-w-7xl mx-auto">
-              <div className="flex flex-col items-center text-center group">
-                <div className="relative">
-                  <span className="text-7xl sm:text-8xl md:text-6xl lg:text-8xl font-black text-accent tracking-tighter transition-transform duration-500 group-hover:scale-105 block">
-                    100k+
-                  </span>
-                </div>
-                <p className="mt-4 text-xl md:text-2xl text-muted-foreground font-medium max-w-[250px]">
-                  users in the first 4 months
-                </p>
+      {/* Auto-hiding minimal floating HUD */}
+      {scene && (
+        <div
+          onPointerEnter={() => {
+            hudHoverRef.current = true;
+            setHudVisible(true);
+            if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+          }}
+          onPointerLeave={() => {
+            hudHoverRef.current = false;
+            scheduleHudHide();
+          }}
+          className={`absolute bottom-4 left-1/2 z-30 -translate-x-1/2 flex flex-wrap items-center justify-center gap-1.5 max-w-[94vw] rounded-full border border-white/15 bg-black/70 px-3 py-1.5 backdrop-blur-md shadow-xl transition-opacity duration-300 ${
+            hudVisible ? "opacity-100" : "opacity-0 pointer-events-none"
+          }`}
+        >
+          <span
+            title={scene.fileName}
+            className="max-w-[110px] truncate text-[11px] font-medium text-white/75 px-1"
+          >
+            {scene.fileName}
+          </span>
+
+          <div className="h-3.5 w-px bg-white/15" />
+
+          <button
+            type="button"
+            title={isPlaying ? "暂停" : "播放"}
+            onClick={() => (isPlaying ? pause() : play())}
+            className="rounded-full p-1.5 text-white/80 hover:bg-white/15 hover:text-white transition"
+          >
+            {isPlaying ? (
+              <Pause className="h-3.5 w-3.5" />
+            ) : (
+              <Play className="h-3.5 w-3.5" />
+            )}
+          </button>
+
+          {scene.availableStates.length > 1 && (
+            <>
+              <div className="h-3.5 w-px bg-white/15" />
+              <div className="flex items-center gap-1">
+                {scene.availableStates.map((st) => {
+                  const active = st === activeState;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setActiveState(st)}
+                      className={`rounded-full px-2 py-0.5 text-[11px] transition ${
+                        active
+                          ? "bg-white text-black font-medium"
+                          : "text-white/70 hover:bg-white/15 hover:text-white"
+                      }`}
+                    >
+                      {st === "Base State" ? "Base" : st}
+                    </button>
+                  );
+                })}
               </div>
+            </>
+          )}
 
-              <div className="flex flex-col items-center text-center group">
-                <div className="relative">
-                  <span className="text-7xl sm:text-8xl md:text-6xl lg:text-8xl font-black text-accent tracking-tighter transition-transform duration-500 group-hover:scale-105 block">
-                    1.5k+
-                  </span>
-                </div>
-                <p className="mt-4 text-xl md:text-2xl text-muted-foreground font-medium max-w-[250px]">
-                  Discord server members
-                </p>
-              </div>
+          <div className="h-3.5 w-px bg-white/15" />
 
-              <div className="flex flex-col items-center text-center group">
-                <div className="relative">
-                  <span className="text-7xl sm:text-8xl md:text-6xl lg:text-8xl font-black text-accent tracking-tighter transition-transform duration-500 group-hover:scale-105 block">
-                    {commitCount !== null ? `${commitCount}` : "500+"}
-                  </span>
-                </div>
-                <p className="mt-4 text-xl md:text-2xl text-muted-foreground font-medium max-w-[250px]">
-                  GitHub Commits
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
+          <button
+            type="button"
+            title={fitMode === "contain" ? "切换为铺满裁剪" : "切换为完整适应"}
+            onClick={() =>
+              setFitMode((m) => (m === "contain" ? "cover" : "contain"))
+            }
+            className="rounded-full p-1.5 text-white/80 hover:bg-white/15 hover:text-white transition"
+          >
+            {fitMode === "contain" ? (
+              <Maximize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Minimize2 className="h-3.5 w-3.5" />
+            )}
+          </button>
 
-        {/* Existing Most Downloaded Section */}
-        {mostDownloaded && (
-          <section className="py-16 md:py-24 bg-muted/30">
-            <div className="container mx-auto px-3 min-[600px]:px-4 lg:px-6">
-              <div className="max-w-6xl mx-auto grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
-                <div>
-                  <Card className="overflow-hidden border-8 border-zinc-200/80 dark:border-white/30 shadow-lg">
-                    <CardContent className="p-4">
-                      <div className="mb-3 overflow-hidden rounded-md border bg-background">
-                        <AspectRatio ratio={1} className="flex items-center justify-center">
-                          {(() => {
-                            const previewUrl = `${mostDownloaded.baseUrl}${mostDownloaded.wallpaper.preview}`
-                            return isVideo(previewUrl) ? (
-                              <video
-                                src={previewUrl}
-                                className="w-full h-full object-contain"
-                                autoPlay
-                                muted
-                                loop
-                                playsInline
-                                aria-label={`${mostDownloaded.wallpaper.name} preview`}
-                              />
-                            ) : (
-                              <img
-                                src={previewUrl}
-                                alt={`${mostDownloaded.wallpaper.name} preview`}
-                                className="w-full h-full object-contain"
-                              />
-                            )
-                          })()}
-                        </AspectRatio>
-                      </div>
-                      <h3 className="font-semibold text-lg mb-1 line-clamp-1">
-                        {mostDownloaded.wallpaper.name}
-                      </h3>
-                      <p className="text-sm text-muted-foreground mb-2 line-clamp-2">
-                        by {mostDownloaded.wallpaper.creator} (submitted on {mostDownloaded.wallpaper.from})
-                      </p>
-                      {mostDownloaded.downloads > 0 && (
-                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-3">
-                          <Download className="h-3.5 w-3.5" />
-                          <span>{mostDownloaded.downloads}</span>
-                          <span>{mostDownloaded.downloads === 1 ? "Download" : "Downloads"}</span>
-                        </div>
-                      )}
-                      <p className="text-sm text-muted-foreground line-clamp-3">
-                        {mostDownloaded.wallpaper.description}
-                      </p>
-                    </CardContent>
-                  </Card>
-                </div>
-                <div className="space-y-4 text-center lg:text-left">
-                  <h2 className="font-heading text-3xl md:text-4xl font-bold">
-                    Explore the most downloaded wallpaper
-                  </h2>
-                  <p className="text-muted-foreground text-lg max-w-xl mx-auto lg:mx-0">
-                    See what the community loves most, then dive into the full gallery to discover more animated
-                    wallpapers for your devices.
-                  </p>
-                  <div className="flex flex-wrap justify-center lg:justify-start gap-3 pt-2">
-                    <Link href={`/wallpapers?id=${mostDownloaded.wallpaper.id}`}>
-                      <Button size="lg" className="px-6 bg-accent hover:bg-accent/90 text-white font-semibold">
-                        View this wallpaper
-                      </Button>
-                    </Link>
-                    <Link href="/wallpapers">
-                      <Button size="lg" variant="outline" className="px-6">
-                        View wallpaper gallery
-                      </Button>
-                    </Link>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-        )}
-      </main>
+          {scene.isGyro && (
+            <button
+              type="button"
+              title="鼠标陀螺仪视差"
+              onClick={() => setUseGyroControls((v) => !v)}
+              className={`rounded-full p-1.5 transition ${
+                useGyroControls
+                  ? "bg-white text-black"
+                  : "text-white/80 hover:bg-white/15 hover:text-white"
+              }`}
+            >
+              <Rotate3D className="h-3.5 w-3.5" />
+            </button>
+          )}
 
-      <Footer />
-    </div>
-  )
+          <button
+            type="button"
+            title="打开其他 .tendies 文件"
+            onClick={handleOpenClick}
+            className="rounded-full p-1.5 text-white/80 hover:bg-white/15 hover:text-white transition"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+    </main>
+  );
+}
+
+export default function TendiesViewerPage() {
+  return (
+    <TimelineProvider autoPlay>
+      <ViewerWorkspace />
+    </TimelineProvider>
+  );
 }

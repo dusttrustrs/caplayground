@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useTimeline } from "@/context/TimelineContext";
 import { Animation, Vec2, Size, CalculationMode, TimingFunction, GradientColor } from "@/lib/ca/types";
-import { lerpColor } from "@/lib/editor/layer-utils";
+import { lerpColor } from "@/lib/viewer/layer-math";
 
 type KeyframeValue = number | Vec2 | Size | string | GradientColor[];
 

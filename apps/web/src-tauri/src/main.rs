@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-  caplayground_lib::run();
+  tendies_viewer_lib::run();
 }

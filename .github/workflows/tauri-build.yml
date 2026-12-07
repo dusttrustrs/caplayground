@@ -1,4 +1,4 @@
-name: Build & Release CAPlayground Desktop
+name: Build & Release TendiesViewer Desktop
 
 on:
   push:
@@ -63,28 +63,15 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          NEXT_PUBLIC_API_BASE_URL: ${{ secrets.NEXT_PUBLIC_API_BASE_URL }}
-          NEXT_PUBLIC_AUTH_REDIRECT_ORIGIN: ${{ secrets.NEXT_PUBLIC_AUTH_REDIRECT_ORIGIN }}
-          NEXT_PUBLIC_POSTHOG_KEY: ${{ secrets.NEXT_PUBLIC_POSTHOG_KEY }}
-          NEXT_PUBLIC_POSTHOG_HOST: ${{ secrets.NEXT_PUBLIC_POSTHOG_HOST }}
-          # Optional macOS code signing / notarization (uncomment once secrets are configured):
-          # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          # APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          # APPLE_ID: ${{ secrets.APPLE_ID }}
-          # APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           projectPath: apps/web
           tauriScript: bun run tauri
           args: ${{ matrix.tauri_args }}
           tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          releaseName: ${{ startsWith(github.ref, 'refs/tags/v') && format('CAPlayground {0}', github.ref_name) || '' }}
+          releaseName: ${{ startsWith(github.ref, 'refs/tags/v') && format('TendiesViewer {0}', github.ref_name) || '' }}
           releaseBody: |
-            ## CAPlayground Desktop Release
-            Download the installer for your operating system below:
+            ## TendiesViewer Desktop Release
+            Minimal standalone `.tendies` wallpaper previewer. Download the installer for your OS below:
             - **macOS (Apple Silicon)**: `.dmg` installer or `.app.zip` application bundle
             - **Windows (x64)**: `.msi` installer or NSIS `-setup.exe` installer
           releaseDraft: true
@@ -95,8 +82,8 @@ jobs:
         shell: bash
         run: |
           BUNDLE_DIR="apps/web/src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos"
-          APP_PATH="${BUNDLE_DIR}/CAPlayground.app"
-          OUT_ZIP="${BUNDLE_DIR}/CAPlayground_${{ matrix.arch }}_macos.app.zip"
+          APP_PATH="${BUNDLE_DIR}/TendiesViewer.app"
+          OUT_ZIP="${BUNDLE_DIR}/TendiesViewer_${{ matrix.arch }}_macos.app.zip"
           if [ -d "$APP_PATH" ]; then
             ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$OUT_ZIP"
           else
@@ -110,7 +97,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          OUT_ZIP="apps/web/src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/CAPlayground_${{ matrix.arch }}_macos.app.zip"
+          OUT_ZIP="apps/web/src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/TendiesViewer_${{ matrix.arch }}_macos.app.zip"
           gh release upload "${{ github.ref_name }}" "$OUT_ZIP" --clobber || {
             UPLOAD_URL="https://uploads.github.com/repos/${{ github.repository }}/releases/${{ steps.tauri-build.outputs.releaseId }}/assets?name=$(basename "$OUT_ZIP")"
             curl --fail-with-body -X POST \
@@ -123,7 +110,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: caplayground-${{ matrix.platform }}-${{ matrix.arch }}
+          name: tendies-viewer-${{ matrix.platform }}-${{ matrix.arch }}
           path: |
             apps/web/src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg
             apps/web/src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/*.app.zip

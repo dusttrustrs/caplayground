@@ -15,6 +15,7 @@ type TimelineContextType = {
   play: () => void;
   pause: () => void;
   stop: () => void;
+  resetAndPlay: () => void;
   setTime: (t: number) => void;
   setDuration: (d: number) => void;
 };
@@ -30,15 +31,17 @@ export const useTimeline = () => {
 type Props = {
   children: ReactNode;
   initialDuration?: number;
+  autoPlay?: boolean;
 };
 
 export const TimelineProvider: React.FC<Props> = ({
   children,
   initialDuration = Infinity,
+  autoPlay = false,
 }) => {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(initialDuration);
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(autoPlay);
 
   const rafIdRef = useRef<number | null>(null);
   const lastFrameTimeRef = useRef<number | null>(null);
@@ -83,6 +86,12 @@ export const TimelineProvider: React.FC<Props> = ({
     setCurrentTime(0);
   }, []);
 
+  const resetAndPlay = useCallback(() => {
+    lastFrameTimeRef.current = null;
+    setCurrentTime(0);
+    setIsPlaying(true);
+  }, []);
+
   useEffect(() => {
     if (isPlaying) {
       lastFrameTimeRef.current = null;
@@ -106,6 +115,7 @@ export const TimelineProvider: React.FC<Props> = ({
     play,
     pause,
     stop,
+    resetAndPlay,
     setTime,
     setDuration,
   };

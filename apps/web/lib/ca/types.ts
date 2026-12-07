@@ -1,4 +1,4 @@
-import { CAEmitterCell } from "@/components/editor/emitter/emitter";
+import { CAEmitterCell } from "@/components/viewer/emitter/emitter";
 import { Filter } from "../filters";
 
 export type Vec2 = { x: number; y: number };
